@@ -1,0 +1,6 @@
+flask>=2.3
+werkzeug>=2.3
+flask-cors
+pdfplumber
+openpyxl
+pandas

@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF Validation Report</title>
+<style>
+  :root {
+    --primary: #1A5276; --secondary: #2471A3; --dark: #2C3E50;
+    --green-bg: #D5F5E3; --green-fg: #1E8449;
+    --orange-bg: #FDEBD0; --orange-fg: #D35400;
+    --red-bg: #FADBD8; --red-fg: #C0392B;
+    --light-bg: #F8F9FA; --border: #DEE2E6;
+    --text: #1C2833; --muted: #566573;
+    --match-row: #EAFAF1; --mismatch-row: #FEF9E7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: #F0F3F7; color: var(--text); font-size: 14px;
+  }
+
+  /* ── Top bar ── */
+  .topbar {
+    background: linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%);
+    color: white; padding: 20px 32px;
+    display: flex; justify-content: space-between; align-items: center;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.2);
+  }
+  .topbar h1 { font-size: 22px; font-weight: 700; letter-spacing: 0.5px; }
+  .topbar .subtitle { font-size: 12px; opacity: 0.8; margin-top: 4px; }
+  .topbar .badge-result {
+    padding: 8px 20px; border-radius: 24px; font-weight: 700;
+    font-size: 14px; letter-spacing: 0.5px;
+  }
+  .badge-pass { background: var(--green-bg); color: var(--green-fg); }
+  .badge-fail { background: var(--red-bg); color: var(--red-fg); }
+
+  /* ── Meta info ── */
+  .meta-bar {
+    background: white; padding: 14px 32px;
+    display: flex; gap: 32px; flex-wrap: wrap;
+    border-bottom: 2px solid var(--primary); font-size: 13px;
+  }
+  .meta-item span { font-weight: 600; color: var(--primary); }
+
+  /* ── Progress bar ── */
+  .progress-bar {
+    background: white; padding: 18px 32px; border-bottom: 1px solid var(--border);
+  }
+  .progress-label { display: flex; justify-content: space-between; margin-bottom: 6px; }
+  .progress-label .pct { font-weight: 700; font-size: 18px; color: var(--primary); }
+  .progress-track {
+    height: 16px; background: var(--red-bg); border-radius: 8px; overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--green-fg) 0%, #27AE60 100%);
+    border-radius: 8px; transition: width 0.5s;
+    width: 20%;
+  }
+  .progress-counts { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+  /* ── Summary cards ── */
+  .cards-section { padding: 24px 32px; }
+  .cards-section h2 {
+    font-size: 15px; font-weight: 700; color: var(--dark);
+    margin-bottom: 16px; text-transform: uppercase; letter-spacing: 0.5px;
+  }
+  .cards-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 14px;
+  }
+  .summary-card {
+    background: white; border-radius: 10px; padding: 16px 12px;
+    text-align: center; cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.07);
+    border-top: 4px solid transparent;
+    transition: transform 0.15s, box-shadow 0.15s;
+  }
+  .summary-card:hover { transform: translateY(-3px); box-shadow: 0 6px 16px rgba(0,0,0,0.12); }
+  .card-green { border-top-color: var(--green-fg); }
+  .card-orange { border-top-color: var(--orange-fg); }
+  .card-red { border-top-color: var(--red-fg); }
+  .card-icon { font-size: 28px; margin-bottom: 8px; }
+  .card-title { font-size: 11px; font-weight: 700; color: var(--dark); text-transform: uppercase; letter-spacing: 0.5px; }
+  .card-stats { margin-top: 8px; font-size: 12px; }
+  .matched { color: var(--green-fg); font-weight: 600; }
+  .mismatched { color: var(--red-fg); font-weight: 600; }
+  .slash { color: var(--muted); margin: 0 2px; }
+
+  /* ── Filter tabs ── */
+  .tabs-bar {
+    background: white; padding: 0 32px;
+    border-bottom: 2px solid var(--primary);
+    display: flex; gap: 4px; flex-wrap: wrap;
+  }
+  .tab-btn {
+    padding: 10px 18px; border: none; background: none; cursor: pointer;
+    font-size: 13px; font-weight: 600; color: var(--muted);
+    border-bottom: 3px solid transparent; margin-bottom: -2px;
+    transition: color 0.15s, border-color 0.15s;
+  }
+  .tab-btn:hover { color: var(--secondary); }
+  .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+  /* ── Sections ── */
+  .sections-container { padding: 24px 32px; }
+  .section-card {
+    background: white; border-radius: 10px; margin-bottom: 20px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.07); overflow: hidden;
+    display: none;
+  }
+  .section-card.active { display: block; }
+  .section-header {
+    background: linear-gradient(135deg, var(--dark) 0%, #34495E 100%);
+    color: white; padding: 14px 20px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .section-title { font-weight: 700; font-size: 14px; letter-spacing: 0.5px; }
+  .section-stats { font-size: 12px; opacity: 0.85; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  thead tr { background: #EBF0F5; }
+  th {
+    padding: 10px 14px; text-align: left; font-size: 12px;
+    font-weight: 700; color: var(--dark); text-transform: uppercase;
+    letter-spacing: 0.4px; border-bottom: 2px solid var(--border);
+    position: sticky; top: 0; background: #EBF0F5;
+  }
+  td {
+    padding: 9px 14px; font-size: 13px; border-bottom: 1px solid var(--border);
+    vertical-align: top; max-width: 320px; word-break: break-word;
+  }
+  tr.row-match { background: #FAFFFE; }
+  tr.row-mismatch { background: #FFFDF8; }
+  tr:hover { background: #F4F8FF; }
+  .val-cell { font-family: monospace; font-size: 12px; color: #333; }
+
+  /* ── Badges ── */
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 12px;
+    font-size: 11px; font-weight: 700; white-space: nowrap;
+  }
+  .badge-match    { background: var(--green-bg); color: var(--green-fg); }
+  .badge-mismatch { background: var(--red-bg); color: var(--red-fg); }
+  .badge-missing  { background: #F8E; color: #900; }
+  .badge-extra    { background: #EEF; color: #33C; }
+
+  /* ── Footer ── */
+  .page-footer {
+    text-align: center; padding: 20px; color: var(--muted);
+    font-size: 12px; border-top: 1px solid var(--border); background: white;
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div>
+    <div class="h1" style="font-size:22px;font-weight:700;">📄 PDF VALIDATION REPORT</div>
+    <div class="subtitle">Document comparison analysis — 10 Jun 2026 03:41</div>
+  </div>
+  <div class="badge-result badge-fail">
+    ❌ FAILED
+  </div>
+</div>
+
+<div class="meta-bar">
+  <div class="meta-item"><span>Reference PDF:</span> 1-2025_MusterRoll_Form-V_SE-Act_BALIC-9652.pdf</div>
+  <div class="meta-item"><span>Actual PDF:</span> FT_1-2025_MusterRoll_Form-V_MW-Act_BALIC-9652.pdf</div>
+  <div class="meta-item"><span>Total Items:</span> 20</div>
+</div>
+
+<div class="progress-bar">
+  <div class="progress-label">
+    <span>Match Rate</span>
+    <span class="pct">20%</span>
+  </div>
+  <div class="progress-track"><div class="progress-fill"></div></div>
+  <div class="progress-counts">
+    ✅ 4 matched &nbsp;·&nbsp; ❌ 16 mismatched &nbsp;·&nbsp; 20 total
+  </div>
+</div>
+
+<div class="cards-section">
+  <h2>Comparison Summary</h2>
+  <div class="cards-grid">
+        <div class="summary-card card-red" onclick="showSection('header')">
+          <div class="card-icon">📄</div>
+          <div class="card-title">HEADER</div>
+          <div class="card-stats">
+            <span class="matched">0 matched</span>
+            <span class="slash">/</span>
+            <span class="mismatched">4 issues</span>
+          </div>
+        </div>
+        <div class="summary-card card-orange" onclick="showSection('field')">
+          <div class="card-icon">🔍</div>
+          <div class="card-title">FIELD</div>
+          <div class="card-stats">
+            <span class="matched">1 matched</span>
+            <span class="slash">/</span>
+            <span class="mismatched">3 issues</span>
+          </div>
+        </div>
+        <div class="summary-card card-orange" onclick="showSection('column')">
+          <div class="card-icon">🗂</div>
+          <div class="card-title">COLUMN</div>
+          <div class="card-stats">
+            <span class="matched">2 matched</span>
+            <span class="slash">/</span>
+            <span class="mismatched">2 issues</span>
+          </div>
+        </div>
+        <div class="summary-card card-red" onclick="showSection('employee')">
+          <div class="card-icon">👤</div>
+          <div class="card-title">EMPLOYEE</div>
+          <div class="card-stats">
+            <span class="matched">1 matched</span>
+            <span class="slash">/</span>
+            <span class="mismatched">4 issues</span>
+          </div>
+        </div>
+        <div class="summary-card card-orange" onclick="showSection('footer')">
+          <div class="card-icon">📋</div>
+          <div class="card-title">FOOTER</div>
+          <div class="card-stats">
+            <span class="matched">0 matched</span>
+            <span class="slash">/</span>
+            <span class="mismatched">2 issues</span>
+          </div>
+        </div>
+        <div class="summary-card card-orange" onclick="showSection('row')">
+          <div class="card-icon">📊</div>
+          <div class="card-title">ROW</div>
+          <div class="card-stats">
+            <span class="matched">0 matched</span>
+            <span class="slash">/</span>
+            <span class="mismatched">1 issues</span>
+          </div>
+        </div></div>
+</div>
+
+<div class="tabs-bar">
+  <button class="tab-btn active" onclick="filterTab('all')">All Sections</button>
+  <button class="tab-btn" onclick="filterTab('header')">Headers</button>
+  <button class="tab-btn" onclick="filterTab('footer')">Footers</button>
+  <button class="tab-btn" onclick="filterTab('row')">Data Rows</button>
+  <button class="tab-btn" onclick="filterTab('column')">Columns</button>
+  <button class="tab-btn" onclick="filterTab('field')">Field-wise</button>
+  <button class="tab-btn" onclick="filterTab('employee')">Employee-wise</button>
+  <button class="tab-btn" onclick="filterTab('mismatch-only')">Mismatches Only</button>
+</div>
+
+<div class="sections-container" id="sections-container">
+
+        <div class="section-card" id="sec-header">
+          <div class="section-header">
+            <span class="section-title">HEADER</span>
+            <span class="section-stats">
+              ✅ 0 matched &nbsp;|&nbsp;
+              ❌ 4 mismatched
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Page</th><th>Location</th>
+                <th>Expected</th><th>Actual</th><th>Status</th>
+              </tr></thead>
+              <tbody>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>line 1</td>
+              <td class="val-cell">Form - V</td>
+              <td class="val-cell">(not present in Actual PDF)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>line 2</td>
+              <td class="val-cell">(See sub-rule (1) of Rule 16)</td>
+              <td class="val-cell">(not present in Actual PDF)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>line 3</td>
+              <td class="val-cell">Register of Employment</td>
+              <td class="val-cell">(not present in Actual PDF)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>line 4</td>
+              <td class="val-cell">The Tamil Nadu Shops and Establishment Rules,1948</td>
+              <td class="val-cell">(not present in Actual PDF)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="section-card" id="sec-field">
+          <div class="section-header">
+            <span class="section-title">FIELD</span>
+            <span class="section-stats">
+              ✅ 1 matched &nbsp;|&nbsp;
+              ❌ 3 mismatched
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Page</th><th>Location</th>
+                <th>Expected</th><th>Actual</th><th>Status</th>
+              </tr></thead>
+              <tbody>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Form Name</td>
+              <td class="val-cell">Form - V</td>
+              <td class="val-cell">FORM V</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Rule Reference</td>
+              <td class="val-cell">See sub-rule (1) of Rule 16</td>
+              <td class="val-cell">Rule 27 (5)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-match">
+              <td>1</td>
+              <td>Name of Establishment</td>
+              <td class="val-cell">Bajaj Allianz Life Insurance Company Limited</td>
+              <td class="val-cell">Bajaj Allianz Life Insurance Company Limited</td>
+              <td><span class="badge badge-match">✅ MATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Period/Month</td>
+              <td class="val-cell">For the period From : 01/01/2025 To: 31/01/2025</td>
+              <td class="val-cell">January - 2025</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="section-card" id="sec-column">
+          <div class="section-header">
+            <span class="section-title">COLUMN</span>
+            <span class="section-stats">
+              ✅ 2 matched &nbsp;|&nbsp;
+              ❌ 2 mismatched
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Page</th><th>Location</th>
+                <th>Expected</th><th>Actual</th><th>Status</th>
+              </tr></thead>
+              <tbody>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>row 1, col 1</td>
+              <td class="val-cell">Serial Number</td>
+              <td class="val-cell">Serial No.</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>row 1, col 2</td>
+              <td class="val-cell">Employee Code</td>
+              <td class="val-cell">Emp. Code</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-match">
+              <td>1</td>
+              <td>row 1, col 4</td>
+              <td class="val-cell">Sex</td>
+              <td class="val-cell">Sex</td>
+              <td><span class="badge badge-match">✅ MATCH</span></td>
+            </tr>
+            <tr class="row-match">
+              <td>1</td>
+              <td>row 1, col 5</td>
+              <td class="val-cell">Total Attendance</td>
+              <td class="val-cell">Total Attendance</td>
+              <td><span class="badge badge-match">✅ MATCH</span></td>
+            </tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="section-card" id="sec-employee">
+          <div class="section-header">
+            <span class="section-title">EMPLOYEE</span>
+            <span class="section-stats">
+              ✅ 1 matched &nbsp;|&nbsp;
+              ❌ 4 mismatched
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Page</th><th>Location</th>
+                <th>Expected</th><th>Actual</th><th>Status</th>
+              </tr></thead>
+              <tbody>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Employee NJOL001 col 8</td>
+              <td class="val-cell">Asst Team Manager - FMS</td>
+              <td class="val-cell">Assistant Team Manager - FMS</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Employee NJOL001 col 23</td>
+              <td class="val-cell">WFH</td>
+              <td class="val-cell"></td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Employee NJOL001 col 25</td>
+              <td class="val-cell">WFH</td>
+              <td class="val-cell">H</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-match">
+              <td>1</td>
+              <td>Employee NJOL003 col 8</td>
+              <td class="val-cell">Sweepers</td>
+              <td class="val-cell">Sweepers</td>
+              <td><span class="badge badge-match">✅ MATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>Employee NJOL004 col 8</td>
+              <td class="val-cell">Security Guard</td>
+              <td class="val-cell">&lt;missing&gt;</td>
+              <td><span class="badge badge-missing">❌ MISSING</span></td>
+            </tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="section-card" id="sec-footer">
+          <div class="section-header">
+            <span class="section-title">FOOTER</span>
+            <span class="section-stats">
+              ✅ 0 matched &nbsp;|&nbsp;
+              ❌ 2 mismatched
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Page</th><th>Location</th>
+                <th>Expected</th><th>Actual</th><th>Status</th>
+              </tr></thead>
+              <tbody>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>line 1</td>
+              <td class="val-cell">Holiday List :</td>
+              <td class="val-cell">(not present in Actual PDF)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>line 2</td>
+              <td class="val-cell">H-Weekly Holiday, FH-Festival Holiday</td>
+              <td class="val-cell">(not present in Actual PDF)</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="section-card" id="sec-row">
+          <div class="section-header">
+            <span class="section-title">ROW</span>
+            <span class="section-stats">
+              ✅ 0 matched &nbsp;|&nbsp;
+              ❌ 1 mismatched
+            </span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr>
+                <th>Page</th><th>Location</th>
+                <th>Expected</th><th>Actual</th><th>Status</th>
+              </tr></thead>
+              <tbody>
+            <tr class="row-mismatch">
+              <td>1</td>
+              <td>row 5</td>
+              <td class="val-cell">['Total', '23.00', '46:00', '0.00', '-', '-']</td>
+              <td class="val-cell">['Total', '46:00']</td>
+              <td><span class="badge badge-mismatch">❌ MISMATCH</span></td>
+            </tr></tbody>
+            </table>
+          </div>
+        </div>
+</div>
+
+<div class="page-footer">
+  Generated by PDF Document Validation Tool &nbsp;|&nbsp; 2026-06-10 03:41
+</div>
+
+<script>
+const allSections = document.querySelectorAll('.section-card');
+
+function filterTab(tab) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  event.target.classList.add('active');
+
+  allSections.forEach(card => {
+    const secId = card.id.replace('sec-', '');
+    if (tab === 'all') {
+      card.classList.add('active');
+    } else if (tab === 'mismatch-only') {
+      const hasMismatch = card.querySelector('.row-mismatch') !== null;
+      card.classList.toggle('active', hasMismatch);
+    } else {
+      card.classList.toggle('active', secId === tab);
+    }
+  });
+}
+
+function showSection(sec) {
+  allSections.forEach(card => {
+    card.classList.toggle('active', card.id === 'sec-' + sec);
+  });
+  document.getElementById('sections-container').scrollIntoView({behavior:'smooth'});
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+}
+
+// Show all on load
+document.addEventListener('DOMContentLoaded', () => {
+  allSections.forEach(c => c.classList.add('active'));
+});
+</script>
+</body>
+</html>

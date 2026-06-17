@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF Document Validation Tool</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:          #f0f4f8;
+      --surface:     #ffffff;
+      --border:      #d1dce8;
+      --accent:      #1a5276;
+      --accent-mid:  #2471a3;
+      --accent-light:#ebf5fb;
+      --green:       #1e8449;
+      --green-bg:    #d5f5e3;
+      --red:         #c0392b;
+      --red-bg:      #fadbd8;
+      --text:        #1c2833;
+      --muted:       #566573;
+      --radius:      12px;
+      --shadow:      0 4px 20px rgba(0,0,0,.10);
+    }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding-bottom: 60px;
+    }
+
+    /* ── Header ── */
+    header {
+      width: 100%;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-mid) 100%);
+      color: #fff;
+      padding: 32px 40px 28px;
+      text-align: center;
+      box-shadow: 0 4px 18px rgba(26,82,118,.30);
+    }
+    header h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -.4px; }
+    header p  { font-size: .95rem; opacity: .82; margin-top: 6px; }
+
+    /* ── Card ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      width: 100%;
+      max-width: 820px;
+      margin-top: 40px;
+      overflow: hidden;
+    }
+    .card-header {
+      background: var(--accent-light);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 28px;
+    }
+    .card-header h2 {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .card-header p {
+      font-size: .86rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .card-body { padding: 28px 28px 24px; }
+
+    /* ── Upload row ── */
+    .upload-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 560px) { .upload-row { grid-template-columns: 1fr; } }
+
+    .upload-slot label.slot-label {
+      display: block;
+      font-size: .84rem;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: .5px;
+    }
+
+    /* ── Drop zone ── */
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 9px;
+      padding: 30px 16px 24px;
+      text-align: center;
+      cursor: pointer;
+      position: relative;
+      transition: border-color .2s, background .2s;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--accent-mid);
+      background: var(--accent-light);
+    }
+    .drop-zone.ready {
+      border-color: var(--green);
+      background: var(--green-bg);
+    }
+    .drop-zone input[type="file"] {
+      position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+    }
+    .drop-zone .dz-icon { font-size: 2.4rem; line-height: 1; margin-bottom: 10px; }
+    .drop-zone .dz-hint { font-size: .88rem; color: var(--muted); }
+    .drop-zone .dz-hint strong { color: var(--accent-mid); }
+    .drop-zone .dz-file {
+      margin-top: 10px;
+      font-size: .85rem;
+      font-weight: 600;
+      color: var(--green);
+      word-break: break-all;
+      display: none;
+    }
+
+    /* ── Button ── */
+    .btn-wrap { margin-top: 28px; display: flex; justify-content: center; }
+    .btn-run {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 42px;
+      background: linear-gradient(135deg, var(--accent) 0%, var(--accent-mid) 100%);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 1.05rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(26,82,118,.30);
+      transition: box-shadow .2s, transform .1s, opacity .15s;
+      letter-spacing: .2px;
+    }
+    .btn-run:hover:not(:disabled) { box-shadow: 0 6px 20px rgba(26,82,118,.40); }
+    .btn-run:active:not(:disabled) { transform: scale(.97); }
+    .btn-run:disabled { opacity: .42; cursor: not-allowed; }
+
+    /* ── Status ── */
+    .status-box {
+      margin-top: 22px;
+      padding: 14px 18px;
+      border-radius: 8px;
+      font-size: .92rem;
+      display: none;
+      align-items: center;
+      gap: 12px;
+    }
+    .status-box.info    { background: var(--accent-light); border: 1px solid #aed6f1; color: var(--accent);  display: flex; }
+    .status-box.success { background: var(--green-bg);     border: 1px solid #a9dfbf; color: var(--green);   display: flex; }
+    .status-box.error   { background: var(--red-bg);       border: 1px solid #f5b7b1; color: var(--red);     display: flex; }
+
+    /* progress steps inside status */
+    .steps { display: flex; flex-direction: column; gap: 4px; }
+    .step  { display: flex; align-items: center; gap: 8px; font-size: .88rem; }
+    .step .dot {
+      width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+    }
+    .step.done   .dot { background: var(--green); }
+    .step.active .dot { background: var(--accent-mid); animation: pulse .9s ease infinite; }
+    .step.wait   .dot { background: var(--border); }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+
+    .spinner {
+      width: 20px; height: 20px;
+      border: 3px solid rgba(0,0,0,.12);
+      border-top-color: currentColor;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed;
+      bottom: 36px;
+      right: 36px;
+      background: #1e8449;
+      color: #fff;
+      padding: 14px 22px;
+      border-radius: 10px;
+      font-size: .95rem;
+      font-weight: 600;
+      box-shadow: 0 6px 24px rgba(0,0,0,.22);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      opacity: 0;
+      transform: translateY(16px);
+      transition: opacity .35s ease, transform .35s ease;
+      pointer-events: none;
+      z-index: 9999;
+      max-width: 360px;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* ── Server banner ── */
+    .server-banner {
+      width: 100%;
+      padding: 12px 24px;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-size: .9rem;
+      font-weight: 600;
+    }
+    .server-banner.offline {
+      background: #fdedec;
+      border-bottom: 2px solid #f1948a;
+      color: #c0392b;
+      display: flex;
+    }
+    .server-banner.online {
+      background: #eafaf1;
+      border-bottom: 2px solid #82e0aa;
+      color: #1e8449;
+      display: flex;
+    }
+
+    /* ── Footer ── */
+    footer {
+      margin-top: 48px;
+      font-size: .78rem;
+      color: var(--muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<!-- server status banner -->
+<div class="server-banner" id="server-banner">
+  <span id="server-banner-icon"></span>
+  <span id="server-banner-text"></span>
+</div>
+
+<header>
+  <h1>PDF Document Validation Tool</h1>
+  <p>Upload Reference and Actual PDFs, then convert and compare in one click.</p>
+</header>
+
+<div class="card">
+  <div class="card-header">
+    <h2>Upload PDFs &amp; Generate Validation Report</h2>
+    <p>Both files are converted to Excel internally before comparison — no separate step needed.</p>
+  </div>
+  <div class="card-body">
+
+    <div class="upload-row">
+      <!-- Reference -->
+      <div class="upload-slot">
+        <label class="slot-label">Reference PDF</label>
+        <div class="drop-zone" id="dz-ref">
+          <input type="file" id="file-ref" accept=".pdf" />
+          <div class="dz-icon">📋</div>
+          <div class="dz-hint">Drag &amp; drop or <strong>click to browse</strong></div>
+          <div class="dz-file" id="name-ref"></div>
+        </div>
+      </div>
+
+      <!-- Actual -->
+      <div class="upload-slot">
+        <label class="slot-label">Actual PDF</label>
+        <div class="drop-zone" id="dz-actual">
+          <input type="file" id="file-actual" accept=".pdf" />
+          <div class="dz-icon">📝</div>
+          <div class="dz-hint">Drag &amp; drop or <strong>click to browse</strong></div>
+          <div class="dz-file" id="name-actual"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Single action button -->
+    <div class="btn-wrap">
+      <button class="btn-run" id="btn-run" disabled>
+        <span>🔍</span> Convert &amp; Compare
+      </button>
+    </div>
+
+    <!-- Status / progress -->
+    <div class="status-box" id="status-box">
+      <div class="spinner" id="spinner"></div>
+      <div class="steps" id="steps">
+        <div class="step" id="step-ref">
+          <div class="dot"></div><span>Uploading Reference PDF…</span>
+        </div>
+        <div class="step wait" id="step-actual">
+          <div class="dot"></div><span>Uploading Actual PDF…</span>
+        </div>
+        <div class="step wait" id="step-compare">
+          <div class="dot"></div><span>Converting &amp; comparing…</span>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<footer>PDF Document Validation Tool &mdash; Enhanced Edition</footer>
+
+<!-- Toast notification -->
+<div id="toast">
+  <span>✅</span>
+  <span id="toast-msg"></span>
+</div>
+
+<script>
+  let refFile = null, actualFile = null;
+
+  /* ── Toast ──────────────────────────────────────────────────────────────── */
+  function showToast(msg, duration = 4000) {
+    const toast = document.getElementById('toast');
+    document.getElementById('toast-msg').textContent = msg;
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), duration);
+  }
+
+  /* ── Server health check ─────────────────────────────────────────────── */
+  const banner     = document.getElementById('server-banner');
+  const bannerIcon = document.getElementById('server-banner-icon');
+  const bannerText = document.getElementById('server-banner-text');
+
+  async function checkServer() {
+    try {
+      const res = await fetch(API + '/health', { method: 'GET' });
+      if (res.ok) {
+        banner.className = 'server-banner online';
+        bannerIcon.textContent = '🟢';
+        bannerText.textContent = 'Flask server is running — ready to compare.';
+        setTimeout(() => { banner.style.display = 'none'; }, 3000);
+        return true;
+      }
+    } catch (_) {}
+    banner.className = 'server-banner offline';
+    bannerIcon.textContent = '🔴';
+    bannerText.innerHTML =
+      'Flask server is not running. Open a terminal and run: '
+      + '<code style="background:#fde8e8;padding:2px 6px;border-radius:4px;">python app.py</code>'
+      + ' — then refresh this page.';
+    document.getElementById('btn-run').disabled = true;
+    return false;
+  }
+
+  /* ── Drop zone setup ──────────────────────────────────────────────────── */
+  function wireDropZone(dzId, inputId, nameId, onFile) {
+    const dz    = document.getElementById(dzId);
+    const input = document.getElementById(inputId);
+    const nameEl = document.getElementById(nameId);
+
+    function setFile(f) {
+      if (!f || !f.name.toLowerCase().endsWith('.pdf')) {
+        nameEl.textContent = '⚠️ Only PDF files accepted';
+        nameEl.style.display = 'block';
+        nameEl.style.color = 'var(--red)';
+        dz.classList.remove('ready');
+        return;
+      }
+      nameEl.textContent = '✅ ' + f.name;
+      nameEl.style.display = 'block';
+      nameEl.style.color = '';
+      dz.classList.add('ready');
+      onFile(f);
+    }
+
+    input.addEventListener('change', () => { if (input.files[0]) setFile(input.files[0]); });
+    dz.addEventListener('dragover',  e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      setFile(e.dataTransfer.files[0]);
+    });
+  }
+
+  wireDropZone('dz-ref',    'file-ref',    'name-ref',    f => { refFile    = f; checkReady(); });
+  wireDropZone('dz-actual', 'file-actual', 'name-actual', f => { actualFile = f; checkReady(); });
+
+  function checkReady() {
+    document.getElementById('btn-run').disabled = !(refFile && actualFile);
+  }
+
+  /* ── Step indicators ─────────────────────────────────────────────────── */
+  function stepDone(id)   { const el = document.getElementById(id); el.className = 'step done'; }
+  function stepActive(id) { const el = document.getElementById(id); el.className = 'step active'; }
+
+  /* ── API base ────────────────────────────────────────────────────────────
+     When the page is served BY Flask (port 5000) use relative URLs.
+     When opened via Live Server (port 5500) or file:// fall back to the
+     absolute Flask address so requests still reach the right server.        */
+  const API = window.location.port === '5000' ? '' : 'http://127.0.0.1:5000';
+
+  /* ── Run server health check on page load ─────────────────────────────── */
+  checkServer();
+
+  /* ── Upload helper ───────────────────────────────────────────────────── */
+  async function uploadFile(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    let res;
+    try {
+      res = await fetch(API + '/upload', { method: 'POST', body: fd });
+    } catch (_) {
+      throw new Error('Cannot reach server. Make sure Flask is running: python app.py');
+    }
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new Error(j.error || 'Upload failed');
+    }
+    return (await res.json()).id;
+  }
+
+  /* ── Download helper ─────────────────────────────────────────────────── */
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a   = Object.assign(document.createElement('a'), { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
+  /* ── Reset drop zones after successful process ───────────────────────── */
+  function resetDropZones() {
+    refFile = null;
+    actualFile = null;
+
+    ['ref', 'actual'].forEach(side => {
+      const input  = document.getElementById('file-' + side);
+      const nameEl = document.getElementById('name-' + side);
+      const dz     = document.getElementById('dz-' + side);
+      input.value  = '';           // clear file input
+      nameEl.textContent  = '';
+      nameEl.style.display = 'none';
+      dz.classList.remove('ready');
+    });
+
+    document.getElementById('btn-run').disabled = true;
+  }
+
+  /* ── Main action ─────────────────────────────────────────────────────── */
+  document.getElementById('btn-run').addEventListener('click', async () => {
+    if (!refFile || !actualFile) return;
+
+    const btn       = document.getElementById('btn-run');
+    const statusBox = document.getElementById('status-box');
+    const spinner   = document.getElementById('spinner');
+
+    btn.disabled = true;
+    statusBox.className = 'status-box info';
+
+    // reset steps
+    stepActive('step-ref');
+    document.getElementById('step-actual').className  = 'step wait';
+    document.getElementById('step-compare').className = 'step wait';
+
+    try {
+      const refId = await uploadFile(refFile);
+      stepDone('step-ref');
+      stepActive('step-actual');
+
+      const actualId = await uploadFile(actualFile);
+      stepDone('step-actual');
+      stepActive('step-compare');
+
+      let res;
+      try {
+        res = await fetch(API + '/compare', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ref_id: refId, actual_id: actualId })
+        });
+      } catch (_) {
+        throw new Error('Cannot reach server. Make sure Flask is running: python app.py');
+      }
+
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.error || 'Comparison failed');
+      }
+
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="?([^";\n]+)"?/);
+      const filename = match ? match[1] : 'Validation_Report.xlsx';
+      triggerDownload(blob, filename);
+
+      stepDone('step-compare');
+      spinner.style.display = 'none';
+      statusBox.className = 'status-box success';
+      document.getElementById('steps').innerHTML =
+        `<span>✅ Report ready &mdash; <strong>${filename}</strong> has been downloaded.</span>`;
+      showToast(`Report downloaded: ${filename}`);
+      resetDropZones();
+      setTimeout(() => location.reload(), 3000);
+
+    } catch (err) {
+      spinner.style.display = 'none';
+      statusBox.className = 'status-box error';
+      document.getElementById('steps').innerHTML =
+        `<span>❌ ${err.message}</span>`;
+      btn.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
