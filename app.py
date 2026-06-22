@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import uuid
+import tempfile
 import threading
 import webbrowser
 from difflib import SequenceMatcher
@@ -23,21 +24,20 @@ from openpyxl import Workbook
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
 
+import io
+
 from flask import Flask, request, jsonify, send_file, send_from_directory
 from flask_cors import CORS
-from werkzeug.utils import secure_filename
 
-# ── paths ──────────────────────────────────────────────────────────────────────
-BASE_DIR   = Path(__file__).parent
-UPLOAD_DIR = BASE_DIR / "uploads"
-OUTPUT_DIR = BASE_DIR / "outputs"
-UPLOAD_DIR.mkdir(exist_ok=True)
-OUTPUT_DIR.mkdir(exist_ok=True)
+# ── paths — handle both normal Python and PyInstaller frozen exe ───────────────
+if getattr(sys, 'frozen', False):
+    _BUNDLE_DIR = Path(sys._MEIPASS)
+else:
+    _BUNDLE_DIR = Path(__file__).parent
 
-# ── import the converter from the existing script ──────────────────────────────
-sys.path.insert(0, str(BASE_DIR))
-from importlib import import_module
-_dv = import_module("Doc Validation")
+# ── import the converter ───────────────────────────────────────────────────────
+sys.path.insert(0, str(_BUNDLE_DIR))
+import doc_validation as _dv
 pdf_to_excel_intermediate = _dv.pdf_to_excel_intermediate
 
 # ── colours ────────────────────────────────────────────────────────────────────
@@ -63,6 +63,9 @@ _BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 CORS(app)   # allow requests from VS Code Live Server (port 5500) to Flask (port 5000)
 
+# In-memory result store: uid → {validation, ref, actual} paths
+_results: dict = {}
+
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Helpers
@@ -79,13 +82,30 @@ def _allowed(filename: str) -> bool:
     return Path(filename).suffix.lower() == ".pdf"
 
 
-def _save_upload(file_storage) -> Path:
-    original = secure_filename(file_storage.filename)
-    stem = Path(original).stem
-    unique = f"{stem}_{uuid.uuid4().hex[:8]}.pdf"
-    dest = UPLOAD_DIR / unique
-    file_storage.save(str(dest))
-    return dest
+# In-memory upload store: upload_id → raw PDF bytes (never written to disk)
+_uploads: dict = {}
+
+
+def _is_password_protected(pdf_bytes: bytes) -> bool:
+    """Return True if the PDF requires a password to open."""
+    try:
+        # Explicit import of the pdfminer exception so we catch it directly
+        from pdfminer.pdfdocument import PDFPasswordIncorrect
+    except ImportError:
+        PDFPasswordIncorrect = None
+
+    try:
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            _ = len(pdf.pages)   # triggers decryption check
+        return False
+    except Exception as exc:
+        if PDFPasswordIncorrect and isinstance(exc, PDFPasswordIncorrect):
+            return True
+        name = type(exc).__name__
+        msg  = str(exc).lower()
+        return ('password' in msg or 'encrypt' in msg or
+                'Password' in name or 'Encrypt' in name)
 
 
 def _set_col_widths(ws):
@@ -135,6 +155,14 @@ def _key(val: str) -> str:
     s = s.replace('l', 'i')   # lowercase l  ↔  uppercase I
     s = s.replace('0', 'o')   # digit zero   ↔  letter o
     return s
+
+
+def _norm_kw(val: str) -> str:
+    """Normalize for keyword matching: lowercase, keep only alphanumeric chars.
+    Ignores case, spaces, and special characters (., _, -, /, (, ), etc.)
+    so 'Emp.Code', 'Emp Code', 'EMP_CODE' all normalize to 'empcode'.
+    """
+    return re.sub(r'[^a-z0-9]', '', val.lower())
 
 
 def _fuzzy_match(ref_val: str, act_val: str) -> bool:
@@ -363,6 +391,10 @@ _EMP_CODE_KW = ['emp.code', 'emp. code', 'employee code', 'emp code', 'empcode',
 _EMP_NAME_KW = ['name of the employee', 'name of employee', 'employee name',
                 'emp name', 'worker name', 'staff name']
 
+# Pre-normalized versions used for robust header detection
+_EMP_CODE_KW_N = [_norm_kw(k) for k in _EMP_CODE_KW]
+_EMP_NAME_KW_N = [_norm_kw(k) for k in _EMP_NAME_KW]
+
 
 def _find_all_emp_headers(df: pd.DataFrame):
     """
@@ -372,11 +404,11 @@ def _find_all_emp_headers(df: pd.DataFrame):
     """
     headers = []
     for ri in range(len(df)):
-        row_lower = [str(v).strip().lower() for v in df.iloc[ri].tolist()]
-        code_col  = next((ci for ci, v in enumerate(row_lower)
-                          if any(kw in v for kw in _EMP_CODE_KW)), None)
-        name_col  = next((ci for ci, v in enumerate(row_lower)
-                          if any(kw in v for kw in _EMP_NAME_KW)), None)
+        row_norm  = [_norm_kw(str(v)) for v in df.iloc[ri].tolist()]
+        code_col  = next((ci for ci, v in enumerate(row_norm)
+                          if any(kw in v for kw in _EMP_CODE_KW_N)), None)
+        name_col  = next((ci for ci, v in enumerate(row_norm)
+                          if any(kw in v for kw in _EMP_NAME_KW_N)), None)
         if code_col is not None or name_col is not None:
             col_names = [str(v).strip() for v in df.iloc[ri].tolist()]
             headers.append((ri, code_col, name_col, col_names))
@@ -634,7 +666,7 @@ def _build_employee_wise_sheet(wb: Workbook, ref_sheets: dict, act_sheets: dict)
 
 @app.route("/", methods=["GET"])
 def index():
-    return send_from_directory(str(BASE_DIR), "index.html")
+    return send_from_directory(str(_BUNDLE_DIR), "index.html")
 
 
 @app.route("/health", methods=["GET"])
@@ -649,8 +681,9 @@ def upload():
     f = request.files["file"]
     if not f.filename or not _allowed(f.filename):
         return jsonify(error="Only PDF files are accepted"), 400
-    dest = _save_upload(f)
-    return jsonify(id=dest.name, filename=f.filename, path=str(dest))
+    upload_id = uuid.uuid4().hex[:12]
+    _uploads[upload_id] = f.read()   # hold bytes in RAM — nothing written to disk
+    return jsonify(id=upload_id, filename=f.filename)
 
 
 @app.route("/compare", methods=["POST"])
@@ -664,32 +697,101 @@ def compare():
     ref_id    = data.get("ref_id", "")
     actual_id = data.get("actual_id", "")
 
-    ref_path    = UPLOAD_DIR / ref_id
-    actual_path = UPLOAD_DIR / actual_id
+    ref_bytes    = _uploads.get(ref_id)
+    actual_bytes = _uploads.get(actual_id)
 
-    if not ref_path.exists():
+    if not ref_bytes:
         return jsonify(error="Reference file not found — upload it first"), 404
-    if not actual_path.exists():
+    if not actual_bytes:
         return jsonify(error="Actual file not found — upload it first"), 404
 
+    # Password-protection check — before any heavy processing
+    if _is_password_protected(ref_bytes):
+        return jsonify(error="Password-protected files are not supported. Please upload an unprotected file.",
+                       password_protected=True, file="reference"), 400
+    if _is_password_protected(actual_bytes):
+        return jsonify(error="Password-protected files are not supported. Please upload an unprotected file.",
+                       password_protected=True, file="actual"), 400
+
     uid = uuid.uuid4().hex[:8]
-    ref_xl    = OUTPUT_DIR / f"ref_{uid}.xlsx"
-    actual_xl = OUTPUT_DIR / f"actual_{uid}.xlsx"
+    tmp = Path(tempfile.gettempdir())
+    ref_xl    = tmp / f"ref_{uid}.xlsx"
+    actual_xl = tmp / f"actual_{uid}.xlsx"
     out_name  = f"Validation_Report_{uid}.xlsx"
-    out_path  = OUTPUT_DIR / out_name
+    out_path  = tmp / out_name
 
     try:
-        pdf_to_excel_intermediate(str(ref_path),    str(ref_xl))
-        pdf_to_excel_intermediate(str(actual_path), str(actual_xl))
+        from pdfminer.pdfdocument import PDFPasswordIncorrect as _PPE
+    except ImportError:
+        _PPE = None
+
+    try:
+        pdf_to_excel_intermediate(io.BytesIO(ref_bytes),    str(ref_xl))
+        pdf_to_excel_intermediate(io.BytesIO(actual_bytes), str(actual_xl))
         compare_excel_files(str(ref_xl), str(actual_xl), str(out_path))
     except Exception as exc:
-        import traceback
-        return jsonify(error=str(exc), detail=traceback.format_exc()), 500
+        import traceback as _tb
+        tb_str = _tb.format_exc()
+
+        # Detect password-protected PDF via exception type, message, or traceback
+        is_pw = bool(_PPE and isinstance(exc, _PPE))
+        if not is_pw:
+            name = type(exc).__name__
+            msg  = str(exc).lower()
+            is_pw = ('password' in msg or 'encrypt' in msg or
+                     'Password' in name or 'Encrypt' in name)
+        if not is_pw:
+            # Specific pdfplumber traceback signature for encrypted PDFs
+            is_pw = 'PDFParser(stream), password=' in tb_str
+
+        if is_pw:
+            return jsonify(
+                error="Password-protected files are not supported. Please upload an unprotected file.",
+                password_protected=True
+            ), 400
+        return jsonify(error=str(exc), detail=tb_str), 500
+    finally:
+        # Free the in-memory PDF bytes immediately after conversion
+        _uploads.pop(ref_id, None)
+        _uploads.pop(actual_id, None)
+
+    # Store paths so each file can be downloaded individually on demand
+    _results[uid] = {
+        'validation': str(out_path),
+        'ref':        str(ref_xl),
+        'actual':     str(actual_xl),
+    }
+
+    return jsonify(
+        result_id=uid,
+        validation_name=out_name,
+        ref_name=ref_xl.name,
+        actual_name=actual_xl.name,
+    )
+
+
+@app.route("/download/<result_id>/<file_type>", methods=["GET"])
+def download_result(result_id, file_type):
+    rec = _results.get(result_id)
+    if not rec:
+        return jsonify(error="Result not found — run the comparison again"), 404
+
+    name_map = {
+        'validation': (rec['validation'], 'Validation_Report.xlsx'),
+        'ref':        (rec['ref'],        'Reference_Converted.xlsx'),
+        'actual':     (rec['actual'],     'Actual_Converted.xlsx'),
+    }
+    if file_type not in name_map:
+        return jsonify(error="Invalid file type"), 400
+
+    path, fallback = name_map[file_type]
+    if not Path(path).exists():
+        return jsonify(error="File not found on server"), 404
 
     return send_file(
-        str(out_path),
+        path,
         as_attachment=True,
-        download_name=out_name,
+        download_name=Path(path).name,
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
 
@@ -700,4 +802,4 @@ if __name__ == "__main__":
     # so the browser only launches once, not twice.
     if not os.environ.get("WERKZEUG_RUN_MAIN"):
         threading.Timer(1.5, lambda: webbrowser.open("http://127.0.0.1:5000")).start()
-    app.run(debug=True, port=5000)
+    app.run(host="0.0.0.0", debug=True, port=5000)
